@@ -140,6 +140,7 @@ public:
     void release(int slot);                                   // the reply is over (or the prompt dropped); its K/V stays
     void set_limit(int slot, int tokens) { reply(slot).limit = tokens; }
     void set_no_lookup(int slot, bool off) { Reply& r = reply(slot); r.no_lookup = off; if (off) r.copy.clear(); }
+    bool keep_distinct = false;                               // no free slot: a conversation that another one stands in for goes before the least recently used one
     int context = 1 << 30;                                    // positions a conversation may have. The server ends a reply 8 before (job.py): no step goes on behind that
     int probe(const int* ids, int n, const SteerRow& steer) const;     // positions a prompt would reuse now
     // Host copies of idle conversations into free host memory, about so many pages; false: nothing left to do, or no memory for it

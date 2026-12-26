@@ -127,8 +127,59 @@ static void leaves_the_card() {
     LAZY = false;
     res("an agent whose conversation leaves the card between two turns goes on behind its last reply, " + std::to_string(n) + " cases", !bad, std::to_string(bad) + " bad; " + what);
 }
+// Questions about two long documents, each with an ending of its own, more of them about the second one than there are slots. Then the first one again. The least recently used
+// conversation is the only one that can be taken back to the first document's end; keep_distinct gives up one of the many about the second one instead
+static void two_documents() {
+    for (int late = 0; late < 2; late++) for (int distinct = 0; distinct < 2; distinct++) {
+        LAZY = late;
+        int bad = 0, n = 0, least_a = 1 << 30, least_b = 1 << 30;
+        for (int slots : {4, 8}) for (int more : {0, 1, 2}) {
+            Env v(slots, 6000, 4);
+            v.s.keep_distinct = distinct;
+            const auto a = text(1, 12000), b = text(2, 6000);
+            const auto ask = [&](const std::vector<int>& doc, int q) { auto p = cat(doc, text(100 + q, 40)); p.push_back(END_OF_TURN), p = cat(p, text(99, 3)); const int i = v.start(p, 0), at = i < 0 ? -1 : v.s.reused(i); if (i >= 0) v.reply(i, 60), v.s.release(i); return at; };
+            ask(a, 0);
+            for (int q = 0; q < slots + more; q++) ask(b, 1 + q);
+            const int at_a = ask(a, 50), at_b = ask(b, 51);
+            least_a = std::min(least_a, at_a), least_b = std::min(least_b, at_b);
+            n++, bad += M.bad || (distinct && (at_a < 12000 || at_b < 6000));
+        }
+        LAZY = false;
+        res(std::string("another question about a document, behind more about another one than there are slots") + (distinct ? ", keep_distinct" : "") + (late ? ", late copies" : ""), !bad,
+            "at least " + std::to_string(least_a) + " of 12000 and " + std::to_string(least_b) + " of 6000 reused, " + std::to_string(n) + " cases");
+    }
+}
+// Random questions about four documents, most about the first one, and next turns behind some replies, in four slots
+static void questions() {
+    long long rows[2] = {0, 0}, all = 0;
+    long bad = 0;
+    for (int seed = 1; seed <= 4; seed++) for (int distinct = 0; distinct < 2; distinct++) {
+        LAZY = seed & 1;
+        std::mt19937 r(seed);
+        auto R = [&](int a, int b) { return a + (int)(r() % (unsigned)(b - a + 1)); };
+        Env v(4, 6000, 4);
+        v.s.keep_distinct = distinct;
+        std::vector<std::vector<int>> told;
+        for (int k = 0; k < 30; k++) {
+            auto p = !told.empty() && !R(0, 4) ? told[told.size() - 1 - R(0, std::min<int>((int)told.size(), 6) - 1)] : text(900 + (R(0, 1) ? 0 : R(1, 3)), 5000);
+            p = cat(p, text(1000 * seed + k, R(5, 300))), p.push_back(END_OF_TURN), p = cat(p, text(99, 3));
+            const int i = v.start(p, 0);
+            if (i < 0) { bad++; continue; }
+            rows[distinct] += (long long)p.size() - v.s.reused(i), all += distinct * (long long)p.size();
+            u64 h = 1;
+            for (int x : p) h = hstep(h, x);
+            auto t = v.reply(i, R(2, 100));
+            for (int x : t) bad += x != next_token(h), h = hstep(h, x);
+            v.s.release(i), t.pop_back(), p = cat(p, t), p.push_back(END_OF_TURN), told.push_back(p);
+        }
+        bad += M.bad;
+    }
+    LAZY = false;
+    res("random questions about four documents in four slots: keep_distinct computes less again", !bad && rows[1] < rows[0], std::to_string(rows[0]) + " prompt tokens computed without it, " + std::to_string(rows[1]) + " with it, of " + std::to_string(all));
+}
 static void clients() {
     leaves_the_card();
+    two_documents(), questions();
     client("a chat that goes on in place saves two windows a turn", 0, 12, 300, 400, 1, 0, 90, 2.2, 1 << 20);
     client("an agent with three tool results a turn saves no more", 0, 12, 300, 1000, 3, 0, 90, 2.2, 1 << 20);
     client("a client that leaves the reasoning out saves no more", 1, 30, 1000, 400, 1, 400, 90, 2.1, 1 << 20);
@@ -549,6 +600,7 @@ static void random_runs(long runs, long seed0) {
         try {
             Env v(slots, 2 * (59 * slots + R(20, 160)), host / 1e9);
             Sessions& s = v.s;
+            s.keep_distinct = run / 32 % 2;
             struct Live { std::vector<int> p, out, want; int state = 0, left = 0; };
             std::map<int, Live> live;
             std::vector<std::vector<int>> hist;

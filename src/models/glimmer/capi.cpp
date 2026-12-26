@@ -119,6 +119,7 @@ API void* qe_create(const char* model_dir, const char* devices, int max_t, const
         h->max_context = (int)context();
         if (h->max_context < 4096) throw std::runtime_error(too_small("no room for a context of 4,096 tokens"));
         h->s->context = h->max_context;
+        h->s->keep_distinct = env_int("GLIMMER_KEEP_DISTINCT", 0) == 1;   // 1: with all slots taken, one of several near-copies of a prompt goes first
         if (max_t > h->max_context) fprintf(stderr, "[glimmer] context %d instead of %d: what the K/V pool holds\n", h->max_context, max_t);
         fprintf(stderr, "[glimmer] %d slots, host memory for idle conversations up to %.0f GB\n", c.slots, host / 1e9);
         return h.release();

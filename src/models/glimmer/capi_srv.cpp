@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #include "attention_plan.h"
 #include "config.h"
@@ -140,6 +141,20 @@ int Sessions::spared() const {
 }
 // Who gives up its memory first: a conversation that another one has gone on from (its last reply is lost with it, no more), then the least recently used
 static bool sooner(const Conv& a, const Conv& b) { return a.left != b.left ? a.left : a.used < b.used; }
+// Another conversation on the card has the same prompt but for its last page, and can be taken back at least as far: without c, a prompt that parts from it near its end still
+// goes on from there. Only c's own last reply is lost with it
+static bool covered(const Conv& c, const std::vector<Conv*>& slots) {
+    const auto back_to = [](const Conv& x) { return std::max(x.high - BACK, x.low ? x.low + WIN : 0); };   // the earliest position its rings hold a window for
+    const int first = back_to(c);
+    if (c.prompt < 2 * WIN || first >= c.prompt) return false;
+    for (const Conv* o : slots) {
+        if (!o || o == &c || !same(c.steer, o->steer) || back_to(*o) > first) continue;
+        const int pos = std::max({2 * WIN, first, c.prompt - PAGE, o->prompt - PAGE});
+        if (pos > std::min({c.done, c.prompt, o->done, o->prompt}) || !o->holds(pos) || !c.holds(pos)) continue;
+        if (!memcmp(c.ids.data(), o->ids.data(), pos * sizeof(int))) return true;
+    }
+    return false;
+}
 bool Sessions::make_room(int pages, const Conv* except) {
     while (e_.pages_free() < pages) {
         if (e_.images_pages_back()) continue;                 // the tower's block costs nothing to give up
@@ -158,6 +173,11 @@ int Sessions::free_slot(const Conv* except) {
     Conv* v = nullptr;
     for (Conv* c : slots_) if (!c->busy && c != except && c != source_ && (!v || sooner(*c, *v))) v = c;
     if (!v) return -1;
+    if (keep_distinct && !v->left && !covered(*v, slots_)) {  // rather one that another one stands in for, the least recently used of them
+        Conv* d = nullptr;
+        for (Conv* c : slots_) if (!c->busy && c != except && c != source_ && c != v && (!d || sooner(*c, *d)) && covered(*c, slots_)) d = c;
+        if (d) v = d;
+    }
     const int s = v->slot;
     save_pages(*v, 1 << 30, EVICT);
     if (v->kept.empty() || v->kept.back().pos < v->done) keep(*v, v->done);
